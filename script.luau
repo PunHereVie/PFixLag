@@ -266,5 +266,4 @@ Button.MouseButton1Click:Connect(function()
     updateUI()
 end)
 
-print("[PFixLag] Panel v2.0 loaded
-  Made by @puntech.user")
+print("[PFixLag] Panel v2.0 loaded")
