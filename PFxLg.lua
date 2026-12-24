@@ -1,64 +1,56 @@
 
 --========================================================
--- PFixLag v3.0 ULTIMATE
--- Local Graphics Optimization
--- Designed for Roblox Studio experiences
+-- PFixLag Ultimate v5.0
+-- Local Graphics Optimizer
+-- Roblox Studio | LocalScript
 --========================================================
 
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
 local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CollectionService = game:GetService("CollectionService")
 
 local Player = Players.LocalPlayer
 local PlayerGui = Player:WaitForChild("PlayerGui")
 
 --========================================================
--- CONFIG
+-- CONFIGURATION
 --========================================================
 
 local CONFIG = {
     Name = "PFixLag Panel",
     Logo = "PFixLg",
-    Version = "3.0",
+    Version = "5.0",
 
-    Background = Color3.fromRGB(18, 19, 23),
-    Surface = Color3.fromRGB(29, 31, 37),
-    Accent = Color3.fromRGB(65, 210, 150),
-    Text = Color3.fromRGB(240, 240, 245),
+    Background = Color3.fromRGB(15, 17, 21),
+    Surface = Color3.fromRGB(25, 28, 34),
+    Surface2 = Color3.fromRGB(34, 38, 45),
+
+    Accent = Color3.fromRGB(77, 215, 153),
+    Text = Color3.fromRGB(240, 242, 245),
+    Muted = Color3.fromRGB(145, 151, 162),
+    Danger = Color3.fromRGB(235, 85, 85),
+
+    -- Set your own uploaded square PNG asset ID here.
+    -- Example: rbxassetid://YOUR_IMAGE_ID
+    SquareParticleTexture = "",
+
+    ParticleRateMultiplier = 0.25,
+    ParticleLifetimeMultiplier = 0.5,
+
+    DistantDetailDistance = 180,
+
+    ScanBatch = 250,
 }
 
-local Profiles = {
-    Balanced = {
-        Shadows = false,
-        PostEffects = false,
-        Particles = true,
-        Terrain = true,
-    },
-
-    Performance = {
-        Shadows = false,
-        PostEffects = false,
-        Particles = false,
-        Terrain = true,
-    },
-
-    Extreme = {
-        Shadows = false,
-        PostEffects = false,
-        Particles = false,
-        Terrain = false,
-    },
-}
-
---========================================================
--- CLEAN OLD UI
---========================================================
-
-local OldUI = PlayerGui:FindFirstChild("PFixLagUI")
-
-if OldUI then
-    OldUI:Destroy()
-end
+-- Tag decorative foliage Models/Parts in Studio:
+-- PFixLagFoliage
+--
+-- Tag decorative distant objects:
+-- PFixLagDistantDetail
 
 --========================================================
 -- STATE
@@ -66,19 +58,36 @@ end
 
 local Enabled = false
 local Busy = false
-local ProfileIndex = 1
-
-local ProfileNames = {
-    "Balanced",
-    "Performance",
-    "Extreme",
-}
+local Minimized = false
+local Destroying = false
 
 local Backup = {}
 local Connections = {}
 
-local function saveProperty(object, property, value)
-    if not object then return end
+local function connect(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(Connections, connection)
+    return connection
+end
+
+local function disconnectConnections()
+    for _, connection in ipairs(Connections) do
+        if connection.Connected then
+            connection:Disconnect()
+        end
+    end
+
+    table.clear(Connections)
+end
+
+--========================================================
+-- PROPERTY BACKUP / RESTORE
+--========================================================
+
+local function setProperty(object, property, value)
+    if not object or not object.Parent then
+        return
+    end
 
     Backup[object] = Backup[object] or {}
 
@@ -87,7 +96,9 @@ local function saveProperty(object, property, value)
             return object[property]
         end)
 
-        if not success then return end
+        if not success then
+            return
+        end
 
         Backup[object][property] = original
     end
@@ -112,303 +123,899 @@ local function restoreAll()
 end
 
 --========================================================
--- OPTIMIZER
+-- TERRAIN
 --========================================================
 
-local function optimizeLighting(profile)
-    local settings = Profiles[profile]
+local function optimizeTerrain()
+    local terrain = Workspace:FindFirstChildOfClass("Terrain")
 
-    if not settings then return end
-
-    saveProperty(
-        Lighting,
-        "GlobalShadows",
-        settings.Shadows
-    )
-
-    for _, object in ipairs(Lighting:GetChildren()) do
-
-        if object:IsA("PostEffect")
-            and not settings.PostEffects then
-
-            saveProperty(object, "Enabled", false)
-
-        elseif object:IsA("Atmosphere")
-            and profile == "Extreme" then
-
-            saveProperty(object, "Density", 0)
-            saveProperty(object, "Haze", 0)
-            saveProperty(object, "Glare", 0)
-        end
-    end
-end
-
-local function optimizeTerrain(profile)
-    local settings = Profiles[profile]
-
-    if not settings or not settings.Terrain then
+    if not terrain then
         return
     end
 
-    local terrain = Workspace:FindFirstChildOfClass("Terrain")
+    -- Removes animated grass decoration.
+    setProperty(terrain, "Decoration", false)
 
-    if not terrain then return end
+    -- Water simplification.
+    setProperty(terrain, "WaterWaveSize", 0)
+    setProperty(terrain, "WaterWaveSpeed", 0)
+    setProperty(terrain, "WaterReflectance", 0)
+end
 
-    saveProperty(terrain, "WaterWaveSize", 0)
-    saveProperty(terrain, "WaterWaveSpeed", 0)
-    saveProperty(terrain, "WaterReflectance", 0)
+--========================================================
+-- LIGHTING
+--========================================================
 
-    for _, object in ipairs(terrain:GetChildren()) do
-        if object:IsA("Clouds") then
-            saveProperty(object, "Enabled", false)
+local function optimizeLighting(object)
+    if not object then
+        return
+    end
+
+    if object:IsA("PostEffect") then
+        setProperty(object, "Enabled", false)
+
+    elseif object:IsA("Atmosphere") then
+        setProperty(object, "Density", 0)
+        setProperty(object, "Haze", 0)
+        setProperty(object, "Glare", 0)
+
+    elseif object:IsA("Clouds") then
+        setProperty(object, "Cover", 0)
+        setProperty(object, "Density", 0)
+
+    elseif object:IsA("Light") then
+        setProperty(object, "Shadows", false)
+    end
+end
+
+local function optimizeLightingAll()
+    setProperty(Lighting, "GlobalShadows", false)
+
+    for _, object in ipairs(Lighting:GetDescendants()) do
+        optimizeLighting(object)
+    end
+
+    local camera = Workspace.CurrentCamera
+
+    if camera then
+        for _, object in ipairs(camera:GetDescendants()) do
+            optimizeLighting(object)
         end
     end
 end
 
-local function optimizeObject(object, profile)
-    if not Enabled then return end
+--========================================================
+-- TEXTURE REDUCTION
+--========================================================
 
-    local settings = Profiles[profile]
+local function optimizeTexture(object)
 
-    if not settings then return end
+    if object:IsA("Decal") or object:IsA("Texture") then
+
+        -- Hide surface image, preserve underlying part color.
+        setProperty(object, "Transparency", 1)
+
+    elseif object:IsA("MeshPart") then
+
+        -- Remove mesh texture while retaining MeshPart.Color.
+        setProperty(object, "TextureID", "")
+
+    elseif object:IsA("SpecialMesh") then
+
+        setProperty(object, "TextureId", "")
+    end
+end
+
+-- SurfaceAppearance PBR maps are not generally editable
+-- through normal runtime scripts. They are left untouched.
+
+--========================================================
+-- PARTICLE REDUCTION
+--========================================================
+
+local function optimizeParticle(object)
+
+    if object:IsA("ParticleEmitter") then
+
+        local rate = object.Rate
+        local lifetime = object.Lifetime
+
+        setProperty(
+            object,
+            "Rate",
+            rate * CONFIG.ParticleRateMultiplier
+        )
+
+        setProperty(
+            object,
+            "Lifetime",
+            NumberRange.new(
+                lifetime.Min * CONFIG.ParticleLifetimeMultiplier,
+                lifetime.Max * CONFIG.ParticleLifetimeMultiplier
+            )
+        )
+
+        -- Optional square texture replacement.
+        if CONFIG.SquareParticleTexture ~= "" then
+            setProperty(
+                object,
+                "Texture",
+                CONFIG.SquareParticleTexture
+            )
+        end
+
+        setProperty(object, "LightEmission", 0)
+
+    elseif object:IsA("Trail") or object:IsA("Beam") then
+
+        setProperty(object, "Enabled", false)
+
+    elseif object:IsA("Fire")
+        or object:IsA("Smoke")
+        or object:IsA("Sparkles") then
+
+        setProperty(object, "Enabled", false)
+    end
+end
+
+--========================================================
+-- GENERAL OBJECT OPTIMIZATION
+--========================================================
+
+local function optimizeObject(object)
+
+    if not object then
+        return
+    end
 
     if object:IsA("BasePart") then
 
-        if not settings.Shadows then
-            saveProperty(object, "CastShadow", false)
+        setProperty(object, "CastShadow", false)
+
+    end
+
+    optimizeTexture(object)
+    optimizeParticle(object)
+    optimizeLighting(object)
+end
+
+--========================================================
+-- FOLIAGE REDUCTION
+--========================================================
+
+local function hideTaggedParts(instance)
+
+    if instance:IsA("BasePart") then
+        setProperty(instance, "LocalTransparencyModifier", 1)
+    end
+
+    for _, object in ipairs(instance:GetDescendants()) do
+        if object:IsA("BasePart") then
+            setProperty(object, "LocalTransparencyModifier", 1)
+        end
+    end
+end
+
+local function optimizeFoliage()
+
+    for _, instance in ipairs(
+        CollectionService:GetTagged("PFixLagFoliage")
+    ) do
+        hideTaggedParts(instance)
+    end
+end
+
+--========================================================
+-- DISTANT DETAIL REDUCTION
+--========================================================
+
+local function updateDistantDetails()
+
+    local camera = Workspace.CurrentCamera
+
+    if not camera then
+        return
+    end
+
+    local cameraPosition = camera.CFrame.Position
+
+    for _, instance in ipairs(
+        CollectionService:GetTagged("PFixLagDistantDetail")
+    ) do
+
+        local parts = {}
+
+        if instance:IsA("BasePart") then
+            table.insert(parts, instance)
         end
 
-    elseif not settings.Particles then
+        for _, object in ipairs(instance:GetDescendants()) do
+            if object:IsA("BasePart") then
+                table.insert(parts, object)
+            end
+        end
 
-        if object:IsA("ParticleEmitter")
-            or object:IsA("Trail")
-            or object:IsA("Beam")
-            or object:IsA("Fire")
-            or object:IsA("Smoke")
-            or object:IsA("Sparkles") then
+        for _, part in ipairs(parts) do
 
-            saveProperty(object, "Enabled", false)
+            local distance =
+                (part.Position - cameraPosition).Magnitude
+
+            setProperty(
+                part,
+                "LocalTransparencyModifier",
+                distance > CONFIG.DistantDetailDistance and 1 or 0
+            )
         end
     end
 end
 
 --========================================================
--- CONNECTION MANAGEMENT
+-- OPTIMIZATION ENGINE
 --========================================================
 
-local function disconnectAll()
-    for _, connection in ipairs(Connections) do
-        connection:Disconnect()
+local function optimizeEverything()
+
+    if Busy or Enabled then
+        return
     end
-
-    table.clear(Connections)
-end
-
-local function applyOptimization()
-    if Busy then return end
 
     Busy = true
     Enabled = true
 
-    local profile = ProfileNames[ProfileIndex]
+    -- Connect first so newly added objects are not missed.
+    connect(
+        Workspace.DescendantAdded,
+        function(object)
 
-    optimizeLighting(profile)
-    optimizeTerrain(profile)
+            if Enabled then
+                task.defer(function()
+                    if Enabled and object.Parent then
+                        optimizeObject(object)
+                    end
+                end)
+            end
+        end
+    )
+
+    connect(
+        Lighting.DescendantAdded,
+        function(object)
+
+            if Enabled then
+                task.defer(function()
+                    if Enabled and object.Parent then
+                        optimizeLighting(object)
+                    end
+                end)
+            end
+        end
+    )
+
+    connect(
+        CollectionService:GetInstanceAddedSignal(
+            "PFixLagFoliage"
+        ),
+        function(instance)
+
+            if Enabled then
+                hideTaggedParts(instance)
+            end
+        end
+    )
+
+    optimizeTerrain()
+    optimizeLightingAll()
+    optimizeFoliage()
 
     local objects = Workspace:GetDescendants()
 
     for index, object in ipairs(objects) do
-        optimizeObject(object, profile)
 
-        if index % 300 == 0 then
+        if not Enabled then
+            break
+        end
+
+        optimizeObject(object)
+
+        if index % CONFIG.ScanBatch == 0 then
             task.wait()
         end
     end
 
-    table.insert(
-        Connections,
-        Workspace.DescendantAdded:Connect(function(object)
-            if Enabled then
-                task.defer(function()
-                    if Enabled then
-                        optimizeObject(
-                            object,
-                            ProfileNames[ProfileIndex]
-                        )
-                    end
-                end)
-            end
-        end)
-    )
+    -- Periodic distant detail update.
+    if Enabled then
+        connect(RunService.Heartbeat, function()
 
-    table.insert(
-        Connections,
-        Lighting.ChildAdded:Connect(function(object)
-            if Enabled then
-                task.defer(function()
-                    if Enabled then
-                        optimizeLighting(
-                            ProfileNames[ProfileIndex]
-                        )
-                    end
-                end)
+            if not Enabled then
+                return
             end
+
+            -- The actual update loop is throttled below.
         end)
-    )
+
+        task.spawn(function()
+
+            while Enabled do
+                updateDistantDetails()
+                task.wait(1)
+            end
+
+        end)
+    end
 
     Busy = false
 end
 
 local function disableOptimization()
-    if Busy or not Enabled then return end
+
+    if Busy or not Enabled then
+        return
+    end
 
     Busy = true
     Enabled = false
 
-    disconnectAll()
+    disconnectConnections()
     restoreAll()
 
     Busy = false
 end
 
-local function toggleOptimization()
-    if Busy then return end
-
-    if Enabled then
-        disableOptimization()
-    else
-        applyOptimization()
-    end
-end
-
-local function changeProfile()
-    if Busy then return end
-
-    ProfileIndex += 1
-
-    if ProfileIndex > #ProfileNames then
-        ProfileIndex = 1
-    end
-
-    if Enabled then
-        disableOptimization()
-        applyOptimization()
-    end
-end
-
 --========================================================
--- UI
+-- UI SETUP
 --========================================================
+
+local oldUI = PlayerGui:FindFirstChild("PFixLagUI")
+
+if oldUI then
+    oldUI:Destroy()
+end
 
 local Gui = Instance.new("ScreenGui")
 Gui.Name = "PFixLagUI"
 Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
 Gui.DisplayOrder = 100
 Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 Gui.Parent = PlayerGui
 
 local Panel = Instance.new("Frame")
 Panel.Name = "MainPanel"
-Panel.Size = UDim2.fromOffset(300, 120)
-Panel.Position = UDim2.new(0.5, -150, 0.8, 0)
+Panel.Size = UDim2.fromOffset(360, 224)
+Panel.Position = UDim2.new(0.5, -180, 0.5, -112)
 Panel.BackgroundColor3 = CONFIG.Background
 Panel.BorderSizePixel = 0
+Panel.ClipsDescendants = true
 Panel.Parent = Gui
 
-local Corner = Instance.new("UICorner")
-Corner.CornerRadius = UDim.new(0, 14)
-Corner.Parent = Panel
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 15)
+panelCorner.Parent = Panel
 
-local Stroke = Instance.new("UIStroke")
-Stroke.Color = CONFIG.Surface
-Stroke.Thickness = 1.5
-Stroke.Parent = Panel
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = CONFIG.Surface2
+panelStroke.Thickness = 1.4
+panelStroke.Parent = Panel
 
--- Header
+--========================================================
+-- UI HELPERS
+--========================================================
 
-local Logo = Instance.new("TextLabel")
-Logo.Size = UDim2.new(1, -20, 0, 28)
-Logo.Position = UDim2.fromOffset(12, 7)
-Logo.BackgroundTransparency = 1
-Logo.Text = CONFIG.Logo
-Logo.TextColor3 = CONFIG.Accent
+local function createLabel(parent, name, text, size, position)
+
+    local label = Instance.new("TextLabel")
+    label.Name = name
+    label.Size = size
+    label.Position = position
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = CONFIG.Text
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = parent
+
+    return label
+end
+
+local function createButton(parent, name, text, size, position)
+
+    local button = Instance.new("TextButton")
+    button.Name = name
+    button.Size = size
+    button.Position = position
+    button.BackgroundColor3 = CONFIG.Surface
+    button.BorderSizePixel = 0
+    button.Text = text
+    button.TextColor3 = CONFIG.Text
+    button.Font = Enum.Font.GothamBold
+    button.TextSize = 12
+    button.AutoButtonColor = false
+    button.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = button
+
+    return button
+end
+
+local function tween(object, properties, duration)
+
+    local animation = TweenService:Create(
+        object,
+        TweenInfo.new(
+            duration or 0.22,
+            Enum.EasingStyle.Quart,
+            Enum.EasingDirection.Out
+        ),
+        properties
+    )
+
+    animation:Play()
+
+    return animation
+end
+
+--========================================================
+-- HEADER
+--========================================================
+
+local Header = Instance.new("Frame")
+Header.Size = UDim2.new(1, 0, 0, 54)
+Header.BackgroundTransparency = 1
+Header.Parent = Panel
+
+local Logo = createLabel(
+    Header,
+    "Logo",
+    CONFIG.Logo,
+    UDim2.fromOffset(100, 27),
+    UDim2.fromOffset(15, 5)
+)
+
 Logo.Font = Enum.Font.GothamBlack
 Logo.TextSize = 20
-Logo.TextXAlignment = Enum.TextXAlignment.Left
-Logo.Parent = Panel
+Logo.TextColor3 = CONFIG.Accent
 
-local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -20, 0, 18)
-Title.Position = UDim2.fromOffset(12, 34)
-Title.BackgroundTransparency = 1
-Title.Text = CONFIG.Name .. "  v" .. CONFIG.Version
-Title.TextColor3 = CONFIG.Text
-Title.Font = Enum.Font.Gotham
-Title.TextSize = 11
-Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = Panel
+local Title = createLabel(
+    Header,
+    "Title",
+    CONFIG.Name .. "  v" .. CONFIG.Version,
+    UDim2.fromOffset(200, 16),
+    UDim2.fromOffset(16, 31)
+)
 
--- Profile Button
+Title.TextSize = 10
+Title.TextColor3 = CONFIG.Muted
 
-local ProfileButton = Instance.new("TextButton")
-ProfileButton.Size = UDim2.fromOffset(130, 34)
-ProfileButton.Position = UDim2.fromOffset(12, 72)
-ProfileButton.BackgroundColor3 = CONFIG.Surface
-ProfileButton.TextColor3 = CONFIG.Text
-ProfileButton.Font = Enum.Font.GothamBold
-ProfileButton.TextSize = 11
-ProfileButton.Text = "MODE: BALANCED"
-ProfileButton.Parent = Panel
+local MinButton = createButton(
+    Header,
+    "Minimize",
+    "—",
+    UDim2.fromOffset(30, 29),
+    UDim2.new(1, -76, 0, 12)
+)
 
-local ProfileCorner = Instance.new("UICorner")
-ProfileCorner.CornerRadius = UDim.new(0, 8)
-ProfileCorner.Parent = ProfileButton
+local CloseButton = createButton(
+    Header,
+    "Close",
+    "×",
+    UDim2.fromOffset(30, 29),
+    UDim2.new(1, -39, 0, 12)
+)
 
--- Toggle Button
+CloseButton.TextColor3 = CONFIG.Danger
+CloseButton.TextSize = 18
 
-local ToggleButton = Instance.new("TextButton")
-ToggleButton.Size = UDim2.fromOffset(130, 34)
-ToggleButton.Position = UDim2.fromOffset(158, 72)
-ToggleButton.BackgroundColor3 = CONFIG.Surface
-ToggleButton.TextColor3 = CONFIG.Text
-ToggleButton.Font = Enum.Font.GothamBold
-ToggleButton.TextSize = 13
-ToggleButton.Text = "OFF"
-ToggleButton.Parent = Panel
+--========================================================
+-- BODY
+--========================================================
 
-local ToggleCorner = Instance.new("UICorner")
-ToggleCorner.CornerRadius = UDim.new(0, 8)
-ToggleCorner.Parent = ToggleButton
+local Body = Instance.new("Frame")
+Body.Name = "Body"
+Body.Size = UDim2.new(1, 0, 1, -54)
+Body.Position = UDim2.fromOffset(0, 54)
+Body.BackgroundTransparency = 1
+Body.Parent = Panel
 
--- Status
+local Divider = Instance.new("Frame")
+Divider.Size = UDim2.new(1, -30, 0, 1)
+Divider.Position = UDim2.fromOffset(15, 0)
+Divider.BackgroundColor3 = CONFIG.Surface2
+Divider.BorderSizePixel = 0
+Divider.Parent = Body
 
-local Status = Instance.new("TextLabel")
-Status.Size = UDim2.new(1, -24, 0, 15)
-Status.Position = UDim2.fromOffset(12, 108)
-Status.BackgroundTransparency = 1
-Status.Text = "System ready"
-Status.TextColor3 = Color3.fromRGB(150, 155, 165)
-Status.Font = Enum.Font.Gotham
-Status.TextSize = 9
-Status.TextXAlignment = Enum.TextXAlignment.Left
-Status.Parent = Panel
+local Status = createLabel(
+    Body,
+    "Status",
+    "SYSTEM READY",
+    UDim2.fromOffset(180, 20),
+    UDim2.fromOffset(17, 14)
+)
+
+Status.Font = Enum.Font.GothamBold
+Status.TextColor3 = CONFIG.Muted
+Status.TextSize = 11
+
+local Toggle = createButton(
+    Body,
+    "Toggle",
+    "ENABLE OPTIMIZATION",
+    UDim2.new(1, -30, 0, 42),
+    UDim2.fromOffset(15, 43)
+)
+
+Toggle.BackgroundColor3 = CONFIG.Accent
+Toggle.TextColor3 = Color3.fromRGB(12, 24, 19)
+Toggle.TextSize = 12
+
+local Monitor = Instance.new("Frame")
+Monitor.Size = UDim2.new(1, -30, 0, 56)
+Monitor.Position = UDim2.fromOffset(15, 96)
+Monitor.BackgroundColor3 = CONFIG.Surface
+Monitor.BorderSizePixel = 0
+Monitor.Parent = Body
+
+local monitorCorner = Instance.new("UICorner")
+monitorCorner.CornerRadius = UDim.new(0, 9)
+monitorCorner.Parent = Monitor
+
+local FPSLabel = createLabel(
+    Monitor,
+    "FPS",
+    "FPS: --",
+    UDim2.fromOffset(140, 22),
+    UDim2.fromOffset(12, 7)
+)
+
+FPSLabel.Font = Enum.Font.GothamBold
+FPSLabel.TextSize = 13
+
+local FrameTimeLabel = createLabel(
+    Monitor,
+    "FrameTime",
+    "FRAME TIME: -- ms",
+    UDim2.fromOffset(170, 18),
+    UDim2.fromOffset(12, 31)
+)
+
+FrameTimeLabel.TextSize = 10
+FrameTimeLabel.TextColor3 = CONFIG.Muted
+
+local Footer = createLabel(
+    Body,
+    "Footer",
+    "PFixLg  •  Visual Optimization",
+    UDim2.new(1, -30, 0, 18),
+    UDim2.fromOffset(15, 166)
+)
+
+Footer.TextSize = 9
+Footer.TextColor3 = CONFIG.Muted
+
+--========================================================
+-- CONFIRMATION DIALOG
+--========================================================
+
+local Overlay = Instance.new("Frame")
+Overlay.Name = "Confirmation"
+Overlay.Size = UDim2.fromScale(1, 1)
+Overlay.BackgroundColor3 = Color3.new(0, 0, 0)
+Overlay.BackgroundTransparency = 0.35
+Overlay.Visible = false
+Overlay.ZIndex = 20
+Overlay.Parent = Panel
+
+local Dialog = Instance.new("Frame")
+Dialog.Size = UDim2.fromOffset(280, 125)
+Dialog.Position = UDim2.new(0.5, -140, 0.5, -62)
+Dialog.BackgroundColor3 = CONFIG.Surface
+Dialog.BorderSizePixel = 0
+Dialog.ZIndex = 21
+Dialog.Parent = Overlay
+
+local dialogCorner = Instance.new("UICorner")
+dialogCorner.CornerRadius = UDim.new(0, 12)
+dialogCorner.Parent = Dialog
+
+local DialogTitle = createLabel(
+    Dialog,
+    "DialogTitle",
+    "CLOSE PFixLag?",
+    UDim2.new(1, -24, 0, 24),
+    UDim2.fromOffset(12, 10)
+)
+
+DialogTitle.Font = Enum.Font.GothamBold
+DialogTitle.ZIndex = 22
+
+local DialogText = createLabel(
+    Dialog,
+    "DialogText",
+    "Optimization will be disabled and settings restored.",
+    UDim2.new(1, -24, 0, 32),
+    UDim2.fromOffset(12, 36)
+)
+
+DialogText.TextWrapped = true
+DialogText.TextSize = 10
+DialogText.TextColor3 = CONFIG.Muted
+DialogText.ZIndex = 22
+
+local CancelButton = createButton(
+    Dialog,
+    "Cancel",
+    "CANCEL",
+    UDim2.fromOffset(120, 31),
+    UDim2.fromOffset(12, 82)
+)
+
+CancelButton.ZIndex = 22
+
+local ConfirmButton = createButton(
+    Dialog,
+    "Confirm",
+    "CLOSE",
+    UDim2.fromOffset(120, 31),
+    UDim2.fromOffset(148, 82)
+)
+
+ConfirmButton.BackgroundColor3 = CONFIG.Danger
+ConfirmButton.ZIndex = 22
 
 --========================================================
 -- UI UPDATE
 --========================================================
 
 local function updateUI()
-    local profile = ProfileNames[ProfileIndex]
-
-    ProfileButton.Text = "MODE: " .. string.upper(profile)
 
     if Enabled then
-        ToggleButton.Text = "ON"
-        ToggleButton.BackgroundColor3 =
-            Color3.fromRGB(25, 115, 80)
 
-        Status.Text = "Optimization active"
+        Status.Text = "OPTIMIZATION ACTIVE"
         Status.TextColor3 = CONFIG.Accent
+
+        Toggle.Text = "DISABLE OPTIMIZATION"
+        Toggle.BackgroundColor3 = Color3.fromRGB(180, 75, 75)
+
+        panelStroke.Color = CONFIG.Accent
+
+    else
+
+        Status.Text = "SYSTEM READY"
+        Status.TextColor3 = CONFIG.Muted
+
+        Toggle.Text = "ENABLE OPTIMIZATION"
+        Toggle.BackgroundColor3 = CONFIG.Accent
+
+        panelStroke.Color = CONFIG.Surface2
+    end
+end
+
+--========================================================
+-- TOGGLE
+--========================================================
+
+Toggle.Activated:Connect(function()
+
+    if Busy then
+        return
+    end
+
+    if Enabled then
+        disableOptimization()
+    else
+        task.spawn(optimizeEverything)
+    end
+
+    updateUI()
+end)
+
+--========================================================
+-- MINIMIZE
+--========================================================
+
+MinButton.Activated:Connect(function()
+
+    if Minimized then
+
+        Minimized = false
+        Body.Visible = true
+        MinButton.Text = "—"
+
+        tween(
+            Panel,
+            {Size = UDim2.fromOffset(360, 224)},
+            0.25
+        )
+
+    else
+
+        Minimized = true
+        MinButton.Text = "□"
+
+        tween(
+            Panel,
+            {Size = UDim2.fromOffset(360, 54)},
+            0.25
+        )
+
+        task.delay(0.25, function()
+            if Minimized then
+                Body.Visible = false
+            end
+        end)
+    end
+end)
+
+--========================================================
+-- CLOSE CONFIRMATION
+--========================================================
+
+CloseButton.Activated:Connect(function()
+
+    if Destroying then
+        return
+    end
+
+    Overlay.Visible = true
+    Overlay.BackgroundTransparency = 1
+
+    tween(
+        Overlay,
+        {BackgroundTransparency = 0.35},
+        0.2
+    )
+end)
+
+CancelButton.Activated:Connect(function()
+
+    tween(
+        Overlay,
+        {BackgroundTransparency = 1},
+        0.15
+    )
+
+    task.delay(0.15, function()
+        Overlay.Visible = false
+    end)
+end)
+
+ConfirmButton.Activated:Connect(function()
+
+    if Destroying then
+        return
+    end
+
+    Destroying = true
+
+    if Enabled then
+        disableOptimization()
+    end
+
+    disconnectConnections()
+    restoreAll()
+
+    tween(
+        Panel,
+        {
+            Size = UDim2.fromOffset(0, 0),
+        },
+        0.2
+    )
+
+    task.delay(0.22, function()
+        Gui:Destroy()
+    end)
+end)
+
+--========================================================
+-- FPS / FRAME TIME MONITOR
+--========================================================
+
+local elapsed = 0
+local frames = 0
+
+connect(RunService.RenderStepped, function(deltaTime)
+
+    elapsed += deltaTime
+    frames += 1
+
+    if elapsed >= 0.5 then
+
+        local fps = math.floor(frames / elapsed)
+        local frameTime = 1000 / math.max(fps, 1)
+
+        FPSLabel.Text = "FPS: " .. fps
+
+        FrameTimeLabel.Text =
+            "FRAME TIME: " ..
+            string.format("%.2f", frameTime) ..
+            " ms"
+
+        if fps < 30 then
+            FPSLabel.TextColor3 = CONFIG.Danger
+        elseif fps < 50 then
+            FPSLabel.TextColor3 =
+                Color3.fromRGB(235, 190, 90)
+        else
+            FPSLabel.TextColor3 = CONFIG.Accent
+        end
+
+        elapsed = 0
+        frames = 0
+    end
+end)
+
+--========================================================
+-- DRAG SUPPORT
+--========================================================
+
+local dragging = false
+local dragStart
+local startPosition
+local dragInput
+
+Header.InputBegan:Connect(function(input)
+
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragging = true
+        dragStart = input.Position
+        startPosition = Panel.Position
+
+        input.Changed:Connect(function()
+
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+            end
+        end)
+    end
+end)
+
+Header.InputChanged:Connect(function(input)
+
+    if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+
+    if dragging and input == dragInput then
+
+        local delta = input.Position - dragStart
+
+        Panel.Position = UDim2.new(
+            startPosition.X.Scale,
+            startPosition.X.Offset + delta.X,
+            startPosition.Y.Scale,
+            startPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+--========================================================
+-- INITIALIZATION
+--========================================================
+
+updateUI()
+
+tween(
+    Panel,
+    {Position = UDim2.new(0.5, -180, 0.5, -112)},
+    0.3
+)
+
+print("================================")
+print("[PFixLag] Ultimate v5.0")
+print("[PFixLag] Initialized")
+print("[PFixLag] Ready")
+print("================================")
+= CONFIG.Accent
         Stroke.Color = CONFIG.Accent
     else
         ToggleButton.Text = "OFF"
